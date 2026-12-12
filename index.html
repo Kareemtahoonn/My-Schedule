@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html dir="ltr" lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="My Schedule">
+<title>My Schedule</title>
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+  :root { --bg:#f5f5f7; --card:#fff; --ink:#1d1d1f; --mute:#86868b; --line:#e8e8ed; --accent:#4f46e5; --soft:#eef0ff; --warn:#b45309; --warnbg:#fef3c7; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#000; --card:#1c1c1e; --ink:#f5f5f7; --mute:#98989d; --line:#2c2c2e; --accent:#7c74ff; --soft:#25234a; --warn:#fcd34d; --warnbg:#3d3010; } }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:-apple-system,system-ui,sans-serif; }
+  main { max-width:520px; margin:0 auto; padding:calc(24px + env(safe-area-inset-top)) 16px 48px; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  h1 { font-size:30px; margin:0; letter-spacing:-.3px; }
+  button, select { font:inherit; color:inherit; border:0; border-radius:999px; background:var(--card); }
+  button { font-size:14px; font-weight:600; color:var(--accent); padding:8px 16px; }
+  button:disabled { opacity:.5; }
+  select { font-size:16px; padding:8px 14px; margin-top:10px; color:var(--mute); -webkit-appearance:none; appearance:none; }
+  #status { font-size:13px; color:var(--mute); min-height:18px; margin:8px 2px; }
+  #days { display:flex; gap:6px; margin:16px 0; }
+  #days button { flex:1; padding:10px 0; border-radius:14px; color:var(--mute); font-size:13px; }
+  #days button.on { background:var(--accent); color:#fff; }
+  #days i { display:block; width:5px; height:5px; margin:4px auto 0; border-radius:50%; }
+  #days button.has i { background:currentColor; }
+  h2 { font-size:14px; font-weight:600; color:var(--mute); margin:26px 4px 8px; }
+  .group { background:var(--card); border-radius:18px; overflow:hidden; }
+  .item { display:flex; align-items:center; gap:14px; padding:14px 16px; }
+  .item + .item { border-top:1px solid var(--line); }
+  .time { width:88px; flex:none; font-weight:700; font-size:17px; }
+  .end { font-weight:400; font-size:12px; color:var(--mute); }
+  .course { flex:1; font-weight:600; unicode-bidi:plaintext; text-align:left; }
+  .tag { font-size:12px; font-weight:600; padding:4px 10px; border-radius:999px; background:var(--soft); color:var(--accent); white-space:nowrap; }
+  .tag.now { background:var(--accent); color:#fff; }
+  #setup { display:none; }
+  select:empty { display:none; }
+  #setup input { width:100%; font-size:16px; padding:12px; margin-bottom:10px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--ink); }
+  .empty { text-align:center; color:var(--mute); padding:48px 16px; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>My Schedule</h1><button id="btn" onclick="load()">Refresh</button></header>
+  <select id="name" onchange="if (this.value) load({ action:'name', name:this.value })"></select>
+  <div id="status"></div>
+  <form id="setup">
+    <input id="url" type="url" placeholder="Script link (ends with /exec)" required>
+    <input id="key" type="text" placeholder="Secret key" autocapitalize="off" autocorrect="off" required>
+    <button>Connect</button>
+  </form>
+  <div id="days"></div>
+  <div id="list"><div class="empty">Loading…</div></div>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const el = (cls, text, tag) => { const e = document.createElement(tag || 'div'); e.className = cls; e.textContent = text || ''; return e; };
+  const DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  const ORDER = [5, 6, 0, 1, 2, 3, 4];   // نفس ترتيب الشيت: الجمعة للخميس
+  const clock = m => (Math.floor(m / 60) % 12 || 12) + ':' + String(m % 60).padStart(2, '0') + (m % 1440 < 720 ? ' AM' : ' PM');
+  function now() {
+    const c = new Date(new Date().toLocaleString('en-US', { timeZone:'Africa/Cairo' }));
+    return { day: c.getDay(), minutes: c.getHours() * 60 + c.getMinutes() };
+  }
+  let data = null, picked = now().day;
+
+  const read = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+  const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  let config = read('config'), latest = 0;
+
+  function busy(on, text) { $('btn').disabled = on; $('status').textContent = text || ''; }
+
+  async function api(params) {
+    const u = new URL(config.url);
+    u.search = new URLSearchParams(Object.assign({ key: config.key }, params));
+    const d = await (await fetch(u, { cache: 'no-store' })).json();
+    if (d.error) throw new Error(d.error);
+    return d;
+  }
+
+  async function load(params, quiet) {
+    if (!config) return;
+    const mine = ++latest;
+    busy(!quiet, quiet ? '' : 'Updating…');
+    try {
+      const d = await api(params);
+      if (mine !== latest) return;          // فيه طلب أحدث
+      save('data', d);
+      $('setup').style.display = 'none';
+      render(d);
+      busy(false);
+      if (d.changed && d.name) api({ action: 'sync' }).catch(fail);   // التقويم في الخلفية
+    } catch (e) { if (mine === latest) fail(e); }
+  }
+
+  function fail(e) {
+    busy(false, (navigator.onLine ? 'Something went wrong: ' + e.message : 'Offline · showing saved schedule'));
+    if (!data) { $('setup').style.display = 'block'; $('list').replaceChildren(); }
+  }
+
+  $('setup').onsubmit = e => {
+    e.preventDefault();
+    config = { url: $('url').value.trim(), key: $('key').value.trim() };
+    save('config', config);
+    load();
+  };
+
+  function render(d) {
+    data = d;
+    const sel = $('name');
+    sel.replaceChildren(new Option('Choose your name ▾', ''), ...d.names.map(n => new Option(n, n)));
+    sel.value = d.name || '';
+    draw();
+  }
+
+  // التنقل بين الأيام على الموبايل نفسه، من غير أي تحميل
+  function draw() {
+    const t = now();
+    $('days').replaceChildren(...ORDER.map(day => {
+      const b = el((day === picked ? 'on ' : '') + (data.week.some(s => s.day === day) ? 'has' : ''), DAYS[day].slice(0, 3), 'button');
+      b.append(el('', '', 'i'));
+      b.onclick = () => { picked = day; draw(); };
+      return b;
+    }));
+    const list = $('list');
+    list.replaceChildren();
+    if (!data.name) return list.append(el('empty', 'Choose your name above'));
+
+    const sessions = data.week.filter(s => s.day === picked);
+    list.append(el('', picked === t.day ? 'Today · ' + DAYS[picked] : DAYS[picked], 'h2'));
+    if (!sessions.length) return list.append(el('empty', 'No sessions on this day'));
+
+    const next = picked === t.day ? sessions.find(s => s.end > t.minutes) : null;
+    const group = el('group');
+    sessions.forEach(s => {
+      const item = el('item'), time = el('time', clock(s.start));
+      time.append(el('end', 'to ' + clock(s.end)));
+      item.append(time, el('course', s.course));
+      if (s === next) item.append(el('tag now', s.start <= t.minutes ? 'Now' : 'Next', 'span'));
+      if (s.room) item.append(el('tag', s.room, 'span'));
+      if (picked === t.day && s.end <= t.minutes) item.style.opacity = .45;
+      group.append(item);
+    });
+    list.append(group);
+  }
+
+  // لما ترجع للأبلكيشن يفتح على يوم النهارده ويدوّر على تعديلات
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    picked = now().day;
+    if (data) draw();
+    load(undefined, true);
+  });
+
+  // آخر جدول محفوظ يظهر فورًا، وبعدين التحديث في الخلفية
+  const saved = read('data');
+  if (saved) render(saved);
+  if (config) load(undefined, !!saved);
+  else { $('setup').style.display = 'block'; $('list').replaceChildren(); }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
