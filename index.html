@@ -51,7 +51,6 @@
 <main>
   <header><h1>My Schedule</h1><button id="btn" onclick="load()">Refresh</button></header>
   <select id="name" onchange="chooseName(this.value)"></select>
-  <a id="cal" hidden>Add reminders to my iPhone calendar</a>
   <div id="status"></div>
   <form id="setup">
     <input id="url" type="url" placeholder="Script link (ends with /exec)" required>
@@ -95,12 +94,6 @@
     load();
   }
 
-  function calendarLink() {
-    const u = new URL(config.url);
-    u.search = new URLSearchParams({ key: config.key, name: config.name, action: 'ics' });
-    return u.href.replace(/^https:/, 'webcal:');
-  }
-
   async function load(params, quiet) {
     if (!config) return;
     const mine = ++latest;
@@ -108,14 +101,14 @@
     try {
       const d = await api(params);
       if (mine !== latest) return;          // فيه طلب أحدث
-      if (d.v !== 2) {                      // السكريبت قديم: منغيّرش اللي معروض ولا الاسم
+      if (!(d.v >= 3)) {                      // السكريبت قديم: منغيّرش اللي معروض ولا الاسم
         busy(false, 'Script is outdated. In Apps Script: Deploy → Manage deployments → ✏️ → New version → Deploy');
         return;
       }
       if (d.name === config.name) save('data', d);
       $('setup').style.display = 'none';
       render(d);
-      busy(false, config.name && !d.name ? 'Your name was not found in the schedule. Choose it again.' : '');
+      busy(false, config.name && !d.name ? 'Your name was not found in the schedule. Choose it again.' : (d.week.length && !d.week.some(s => s.note) ? 'No notes found on your sessions in the sheet.' : ''));
       if (d.changed && d.name) api({ action: 'sync' }).catch(() => {});   // تقويم صاحب السكريبت بس
     } catch (e) { if (mine === latest) fail(e); }
   }
@@ -138,9 +131,6 @@
     const sel = $('name');
     sel.replaceChildren(new Option('Choose your name ▾', ''), ...d.names.map(n => new Option(n, n)));
     sel.value = d.name || '';
-    const cal = $('cal');
-    cal.hidden = !d.name;
-    if (d.name) cal.href = calendarLink();
     draw();
   }
 
