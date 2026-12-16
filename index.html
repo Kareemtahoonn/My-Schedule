@@ -103,6 +103,10 @@
     try {
       const d = await api(params);
       if (mine !== latest) return;          // فيه طلب أحدث
+      if (d.v !== 2) {                      // السكريبت قديم: منغيّرش اللي معروض ولا الاسم
+        busy(false, 'Script is outdated. In Apps Script: Deploy → Manage deployments → ✏️ → New version → Deploy');
+        return;
+      }
       if (d.name === config.name) save('data', d);
       $('setup').style.display = 'none';
       render(d);
@@ -125,6 +129,7 @@
 
   function render(d) {
     data = d;
+    if (!d.name && config && config.name && d.names.indexOf(config.name) >= 0) d = Object.assign({}, d, { name: config.name });
     const sel = $('name');
     sel.replaceChildren(new Option('Choose your name ▾', ''), ...d.names.map(n => new Option(n, n)));
     sel.value = d.name || '';
@@ -182,6 +187,7 @@
   else if (saved && saved.names) render({ names: saved.names, name: null, week: [] });
   if (config) load(undefined, mine);
   else { $('setup').style.display = 'block'; $('list').replaceChildren(); }
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
   if ('serviceWorker' in navigator) {
     // لما تنزل نسخة جديدة من الأبلكيشن بتتحمل لوحدها
     const had = !!navigator.serviceWorker.controller;
