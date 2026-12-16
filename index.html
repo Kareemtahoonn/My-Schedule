@@ -29,11 +29,16 @@
   h2 { font-size:14px; font-weight:600; color:var(--mute); margin:26px 4px 8px; }
   .group { background:var(--card); border-radius:18px; overflow:hidden; }
   .item { display:flex; align-items:center; gap:14px; padding:14px 16px; }
+  .note + .item,
   .item + .item { border-top:1px solid var(--line); }
   .time { width:88px; flex:none; font-weight:700; font-size:17px; }
   .end { font-weight:400; font-size:12px; color:var(--mute); }
-  .course { flex:1; font-weight:600; unicode-bidi:plaintext; text-align:left; }
+  .course { flex:1; min-width:0; font-weight:600; unicode-bidi:plaintext; text-align:left; }
   .tag { font-size:12px; font-weight:600; padding:4px 10px; border-radius:999px; background:var(--soft); color:var(--accent); white-space:nowrap; }
+  .note { white-space:pre-line; unicode-bidi:plaintext; text-align:left; font-size:14px; line-height:1.5; color:var(--ink); background:var(--soft); margin:0; padding:12px 16px; }
+  .item.has { cursor:pointer; }
+  .noteico { display:flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:50%; flex:none; margin-inline-start:auto; color:var(--accent); background:var(--soft); }
+  .noteico.open { background:var(--accent); color:#fff; }
   .tag.now { background:var(--accent); color:#fff; }
   #setup { display:none; }
   select:empty { display:none; }
@@ -162,10 +167,28 @@
       const item = el('item'), time = el('time', clock(s.start));
       time.append(el('end', 'to ' + clock(s.end)));
       item.append(time, el('course', s.course));
+      if (s.note) item.classList.add('has');
       if (s === next) item.append(el('tag now', s.start <= t.minutes ? 'Now' : 'Next', 'span'));
       if (s.room) item.append(el('tag', s.room, 'span'));
+      let ico = null;
+      if (s.note) {
+        // أيقونة النوت في أقصى اليمين: دوس عليها (أو على السيشن) تفتح النوت
+        ico = el('noteico', '', 'span');
+        ico.setAttribute('role', 'button');
+        ico.setAttribute('aria-label', 'Show session notes');
+        ico.title = 'Notes';
+        ico.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>';
+        item.append(ico);
+      }
       if (picked === t.day && s.end <= t.minutes) item.style.opacity = .45;
       group.append(item);
+      if (s.note) {
+        // دوس على السيشن يفتح النوت، ودوسة تانية تقفلها
+        const note = el('note', s.note);
+        note.hidden = true;
+        item.onclick = () => { note.hidden = !note.hidden; ico.classList.toggle('open', !note.hidden); };
+        group.append(note);
+      }
     });
     list.append(group);
   }
