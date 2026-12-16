@@ -37,6 +37,7 @@
   .tag.now { background:var(--accent); color:#fff; }
   #setup { display:none; }
   select:empty { display:none; }
+  #cal { display:block; margin:10px 2px 0; font-size:14px; font-weight:600; color:var(--accent); text-decoration:none; }
   #setup input { width:100%; font-size:16px; padding:12px; margin-bottom:10px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--ink); }
   .empty { text-align:center; color:var(--mute); padding:48px 16px; }
 </style>
@@ -44,7 +45,8 @@
 <body>
 <main>
   <header><h1>My Schedule</h1><button id="btn" onclick="load()">Refresh</button></header>
-  <select id="name" onchange="if (this.value) load({ action:'name', name:this.value })"></select>
+  <select id="name" onchange="chooseName(this.value)"></select>
+  <a id="cal" hidden>Add reminders to my iPhone calendar</a>
   <div id="status"></div>
   <form id="setup">
     <input id="url" type="url" placeholder="Script link (ends with /exec)" required>
@@ -74,10 +76,24 @@
 
   async function api(params) {
     const u = new URL(config.url);
-    u.search = new URLSearchParams(Object.assign({ key: config.key }, params));
+    u.search = new URLSearchParams(Object.assign({ key: config.key, name: config.name || '' }, params));
     const d = await (await fetch(u, { cache: 'no-store' })).json();
     if (d.error) throw new Error(d.error);
     return d;
+  }
+
+  // الاسم بيتحفظ على الموبايل ده بس، ومش بيأثر على أي يوزر تاني
+  function chooseName(n) {
+    if (!n || !config) return;
+    config.name = n;
+    save('config', config);
+    load();
+  }
+
+  function calendarLink() {
+    const u = new URL(config.url);
+    u.search = new URLSearchParams({ key: config.key, name: config.name, action: 'ics' });
+    return u.href.replace(/^https:/, 'webcal:');
   }
 
   async function load(params, quiet) {
@@ -87,11 +103,11 @@
     try {
       const d = await api(params);
       if (mine !== latest) return;          // فيه طلب أحدث
-      save('data', d);
+      if (d.name === config.name) save('data', d);
       $('setup').style.display = 'none';
       render(d);
-      busy(false);
-      if (d.changed && d.name) api({ action: 'sync' }).catch(fail);   // التقويم في الخلفية
+      busy(false, config.name && !d.name ? 'Your name was not found in the schedule. Choose it again.' : '');
+      if (d.changed && d.name) api({ action: 'sync' }).catch(() => {});   // تقويم صاحب السكريبت بس
     } catch (e) { if (mine === latest) fail(e); }
   }
 
@@ -112,6 +128,9 @@
     const sel = $('name');
     sel.replaceChildren(new Option('Choose your name ▾', ''), ...d.names.map(n => new Option(n, n)));
     sel.value = d.name || '';
+    const cal = $('cal');
+    cal.hidden = !d.name;
+    if (d.name) cal.href = calendarLink();
     draw();
   }
 
@@ -155,11 +174,20 @@
   });
 
   // آخر جدول محفوظ يظهر فورًا، وبعدين التحديث في الخلفية
+  // الجدول المحفوظ بيظهر بس لو هو بتاع نفس الاسم المختار على الموبايل ده
+  // أي جدول قديم لاسم تاني (زي كريم) بيتتجاهل ومش بيظهر
   const saved = read('data');
-  if (saved) render(saved);
-  if (config) load(undefined, !!saved);
+  const mine = !!(saved && config && config.name && saved.name === config.name);
+  if (mine) render(saved);
+  else if (saved && saved.names) render({ names: saved.names, name: null, week: [] });
+  if (config) load(undefined, mine);
   else { $('setup').style.display = 'block'; $('list').replaceChildren(); }
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+  if ('serviceWorker' in navigator) {
+    // لما تنزل نسخة جديدة من الأبلكيشن بتتحمل لوحدها
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) location.reload(); });
+    navigator.serviceWorker.register('sw.js');
+  }
 </script>
 </body>
 </html>
