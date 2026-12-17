@@ -39,7 +39,8 @@
   .item.has { cursor:pointer; }
   .noteico { display:flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:50%; flex:none; margin-inline-start:auto; color:var(--accent); background:var(--soft); }
   .noteico.open { background:var(--accent); color:#fff; }
-  .tag.now { background:var(--accent); color:#fff; }
+  .tag { flex:none; }
+  .tag.now { background:var(--accent); color:#fff; display:inline-block; margin-top:6px; }
   #setup { display:none; }
   select:empty { display:none; }
   #cal { display:block; margin:10px 2px 0; font-size:14px; font-weight:600; color:var(--accent); text-decoration:none; }
@@ -70,7 +71,9 @@
     const c = new Date(new Date().toLocaleString('en-US', { timeZone:'Africa/Cairo' }));
     return { day: c.getDay(), minutes: c.getHours() * 60 + c.getMinutes() };
   }
+  window.checkUpdate = () => {};
   let data = null, picked = now().day;
+  const opened = new Set();   // النوتس المفتوحة، عشان التحديث التلقائي ميقفلهاش
 
   const read = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
   const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
@@ -107,7 +110,7 @@
       }
       if (d.name === config.name) save('data', d);
       $('setup').style.display = 'none';
-      render(d);
+      if (!data || JSON.stringify(d) !== JSON.stringify(data)) render(d);
       busy(false, config.name && !d.name ? 'Your name was not found in the schedule. Choose it again.' : (d.week.length && !d.week.some(s => s.note) ? 'No notes found on your sessions in the sheet.' : ''));
       if (d.changed && d.name) api({ action: 'sync' }).catch(() => {});   // تقويم صاحب السكريبت بس
     } catch (e) { if (mine === latest) fail(e); }
@@ -158,7 +161,7 @@
       time.append(el('end', 'to ' + clock(s.end)));
       item.append(time, el('course', s.course));
       if (s.note) item.classList.add('has');
-      if (s === next) item.append(el('tag now', s.start <= t.minutes ? 'Now' : 'Next', 'span'));
+      if (s === next) { time.append(el('', '')); time.lastChild.append(el('tag now', s.start <= t.minutes ? 'Now' : 'Next', 'span')); }
       if (s.room) item.append(el('tag', s.room, 'span'));
       let ico = null;
       if (s.note) {
@@ -174,9 +177,14 @@
       group.append(item);
       if (s.note) {
         // دوس على السيشن يفتح النوت، ودوسة تانية تقفلها
-        const note = el('note', s.note);
-        note.hidden = true;
-        item.onclick = () => { note.hidden = !note.hidden; ico.classList.toggle('open', !note.hidden); };
+        const note = el('note', s.note), key = s.day + '|' + s.start + '|' + s.course;
+        note.hidden = !opened.has(key);
+        ico.classList.toggle('open', !note.hidden);
+        item.onclick = () => {
+          note.hidden = !note.hidden;
+          note.hidden ? opened.delete(key) : opened.add(key);
+          ico.classList.toggle('open', !note.hidden);
+        };
         group.append(note);
       }
     });
@@ -189,7 +197,16 @@
     picked = now().day;
     if (data) draw();
     load(undefined, true);
+    checkUpdate();
   });
+
+  // تحديث تلقائي: كل 30 ثانية والأبلكيشن مفتوح، ولما النت يرجع
+  const POLL_MS = 30000;
+  setInterval(() => { if (!document.hidden && navigator.onLine) load(undefined, true); }, POLL_MS);
+  window.addEventListener('online', () => load(undefined, true));
+  window.addEventListener('pageshow', e => { if (e.persisted) load(undefined, true); });
+  // يحدّث علامة Now/Next كل دقيقة من غير طلب للسيرفر
+  setInterval(() => { if (!document.hidden && data) draw(); }, 60000);
 
   // آخر جدول محفوظ يظهر فورًا، وبعدين التحديث في الخلفية
   // الجدول المحفوظ بيظهر بس لو هو بتاع نفس الاسم المختار على الموبايل ده
@@ -205,7 +222,11 @@
     // لما تنزل نسخة جديدة من الأبلكيشن بتتحمل لوحدها
     const had = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) location.reload(); });
-    navigator.serviceWorker.register('sw.js');
+    let reg = null;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { reg = r; r.update().catch(() => {}); }).catch(() => {});
+    // يدوّر على نسخة جديدة من الأبلكيشن نفسه (index/sw) كل ما تفتحه وكل 5 دقايق
+    window.checkUpdate = () => { if (reg && navigator.onLine) reg.update().catch(() => {}); };
+    setInterval(() => window.checkUpdate(), 300000);
   }
 </script>
 </body>
